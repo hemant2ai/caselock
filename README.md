@@ -7,6 +7,19 @@
 
 ---
 
+## Why Use `caselock`? (And When Not To)
+
+| Use Case | What It Solves |
+|---|---|
+| **Multi-agent race protection (`expected_seq` CAS)** | Two agents reading `seq = 4` cannot silently overwrite each other—the second gets `409 Conflict` and re-syncs from `GET /state`. |
+| **Replacing brittle UI/DOM automation** | Internal tools expose `allowed_actions` + typed JSON instead of CSS selectors or screenshot clicking, while human dashboards subscribe to `GET /events` (SSE). |
+| **Mode-locked workflows (`draft → review → locked`)** | Locked workflows physically remove mutating actions from `allowed_actions` and reject them fail-closed (`409`). |
+| **Defense-in-depth with `airlock`** | Wrap [`examples/mcp_bridge.py`](examples/mcp_bridge.py) with [`airlock`](https://github.com/hemant2ai/airlock) for hash-chained audit logs and rate caps in front of `caselock`'s state machine. |
+
+**When NOT to use `caselock`:** External third-party websites you do not own or wrap (use browser automation there), or workflows requiring durable disk persistence today (`v0.1` is in-memory; SQLite/WAL is planned for `v0.2`).
+
+---
+
 ## Endpoints & Transition Semantics
 
 Full state-machine rules, `expected_seq` optimistic concurrency, `409 Conflict` payloads, and SSE `id: <seq>` ordering are documented in [`docs/SEMANTICS.md`](docs/SEMANTICS.md).
