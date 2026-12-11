@@ -50,6 +50,16 @@ curl -N http://127.0.0.1:8080/events
 
 ---
 
+### Closed-Loop Mock Agent Client (`app/mock_agent.py`) & TypeScript Contracts
+Strict TypeScript boundary interfaces live in [`contracts/detent.ts`](contracts/detent.ts) alongside [`schema/state_action.schema.json`](schema/state_action.schema.json).
+
+Run the mock agent client against a live `detent` server (subscribes to `/events` SSE, sends JSON actions to `/action`, and verifies confirmed state + `409` rejection with zero DOM):
+```bash
+python app/mock_agent.py http://127.0.0.1:8080
+```
+
+---
+
 ## What `detent` Does Not Do
 - **Does not scrape or emulate third-party GUIs:** Applications embed or expose the `detent` state-action contract directly instead of relying on pixels, DOM selectors, or simulated clicks.
 - **Single-node in-memory state in v0.1:** State is held in memory (`Arc<Mutex<Hub>>`) without durable persistence across restarts.
