@@ -19,5 +19,5 @@ jobs:
       - run: cargo build --release
       - name: Run live HTTP + SSE integration tests
         env:
-          DETENT_BIN: ./target/release/detent
+          CASELOCK_BIN: ./target/release/caselock
         run: python -m unittest discover -s tests -v

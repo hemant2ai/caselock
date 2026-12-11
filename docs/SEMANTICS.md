@@ -1,4 +1,4 @@
-# `detent` Transition Semantics & Concurrency Model
+# `caselock` Transition Semantics & Concurrency Model
 
 ## 1. State Machine (`mode` & `allowed_actions`)
 
@@ -24,7 +24,7 @@ Each action variant enforces `#[serde(deny_unknown_fields)]` on `params`:
 
 ## 3. Idempotency & Optimistic Concurrency (`expected_seq`)
 - **Non-idempotent transitions:** `add_item` creates a new `item-{seq+1}` on every accepted call, and `toggle_item` flips `done`.
-- **Preventing stale races:** Pass `"expected_seq": <current_seq>` in `POST /action`. If another agent mutated state first (`state.seq != expected_seq`), `detent` fails closed with **HTTP `409 Conflict`**:
+- **Preventing stale races:** Pass `"expected_seq": <current_seq>` in `POST /action`. If another agent mutated state first (`state.seq != expected_seq`), `caselock` fails closed with **HTTP `409 Conflict`**:
   ```json
   {"error":"Stale expected_seq 0 (current seq is 1). Fetch GET /state and retry."}
   ```

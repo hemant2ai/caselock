@@ -146,7 +146,7 @@ fn handle_client(mut stream: TcpStream, hub: Arc<Mutex<Hub>>) {
         }
         ("GET", "/") => {
             let html = r#"<!doctype html><html><body style="font-family:system-ui;background:#0b1220;color:#e2e8f0;padding:24px">
-<h2>detent — live state observer (SSE /events)</h2>
+<h2>caselock — live state observer (SSE /events)</h2>
 <pre id="out" style="background:#111b33;padding:16px;border-radius:10px"></pre>
 <script>
 const es = new EventSource('/events');
@@ -161,12 +161,12 @@ es.addEventListener('state', e => { document.getElementById('out').textContent =
 }
 
 fn main() {
-    let addr = env::var("DETENT_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+    let addr = env::var("CASELOCK_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let listener = TcpListener::bind(&addr).unwrap_or_else(|e| {
         eprintln!("Failed to bind {addr}: {e}");
         std::process::exit(1);
     });
-    eprintln!("detent listening on http://{addr}");
+    eprintln!("caselock listening on http://{addr}");
     let hub = Arc::new(Mutex::new(Hub::new()));
     for conn in listener.incoming().flatten() {
         let h = Arc::clone(&hub);
