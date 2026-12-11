@@ -23,8 +23,9 @@ impl Hub {
         }
     }
 
-    fn broadcast(&mut self, payload: &str) {
-        self.subscribers.retain(|tx| tx.send(payload.to_string()).is_ok());
+    fn broadcast(&mut self, seq: u64, payload: &str) {
+        let frame = format!("id: {seq}\nevent: state\ndata: {payload}\n\n");
+        self.subscribers.retain(|tx| tx.send(frame.clone()).is_ok());
     }
 }
 
@@ -81,7 +82,7 @@ fn handle_client(mut stream: TcpStream, hub: Arc<Mutex<Hub>>) {
 
     match (method, path) {
         ("GET", "/health") => {
-            let guard = hub.lock().unwrap();
+            let guard = hub.lock().unwrap_or_else(|e| e.into_inner());
             let out = json!({"status": "ok", "seq": guard.state.seq, "mode": guard.state.mode}).to_string();
             write_http(&mut stream, "200 OK", "application/json", &out);
         }
@@ -89,7 +90,7 @@ fn handle_client(mut stream: TcpStream, hub: Arc<Mutex<Hub>>) {
             write_http(&mut stream, "200 OK", "application/schema+json", SCHEMA_JSON);
         }
         ("GET", "/state") => {
-            let guard = hub.lock().unwrap();
+            let guard = hub.lock().unwrap_or_else(|e| e.into_inner());
             let out = serde_json::to_string(&guard.state).unwrap_or_default();
             write_http(&mut stream, "200 OK", "application/json", &out);
         }
@@ -102,11 +103,12 @@ fn handle_client(mut stream: TcpStream, hub: Arc<Mutex<Hub>>) {
                     return;
                 }
             };
-            let mut guard = hub.lock().unwrap();
+            let mut guard = hub.lock().unwrap_or_else(|e| e.into_inner());
             match guard.state.apply(req) {
                 Ok(snapshot) => {
+                    let seq = guard.state.seq;
                     let out = snapshot.to_string();
-                    guard.broadcast(&out);
+                    guard.broadcast(seq, &out);
                     drop(guard);
                     write_http(&mut stream, "200 OK", "application/json", &out);
                 }
@@ -122,21 +124,21 @@ fn handle_client(mut stream: TcpStream, hub: Arc<Mutex<Hub>>) {
         }
         ("GET", "/events") => {
             let (tx, rx) = mpsc::channel::<String>();
-            let initial = {
-                let mut guard = hub.lock().unwrap();
+            let (seq, initial) = {
+                let mut guard = hub.lock().unwrap_or_else(|e| e.into_inner());
                 guard.subscribers.push(tx);
-                serde_json::to_string(&guard.state).unwrap_or_default()
+                (guard.state.seq, serde_json::to_string(&guard.state).unwrap_or_default())
             };
             let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\n";
             if stream.write_all(headers.as_bytes()).is_err() {
                 return;
             }
-            if stream.write_all(format!("event: state\ndata: {initial}\n\n").as_bytes()).is_err() {
+            if stream.write_all(format!("id: {seq}\nevent: state\ndata: {initial}\n\n").as_bytes()).is_err() {
                 return;
             }
             let _ = stream.flush();
-            while let Ok(msg) = rx.recv() {
-                if stream.write_all(format!("event: state\ndata: {msg}\n\n").as_bytes()).is_err() {
+            while let Ok(frame) = rx.recv() {
+                if stream.write_all(frame.as_bytes()).is_err() {
                     break;
                 }
                 let _ = stream.flush();

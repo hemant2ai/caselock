@@ -20,10 +20,10 @@ export interface AppState {
 }
 
 export type ActionRequest =
-  | { action: "add_item"; params: { title: string } }
-  | { action: "toggle_item"; params: { id: string } }
-  | { action: "set_mode"; params: { mode: AppMode } }
-  | { action: "reset"; params?: Record<string, never> };
+  | { expected_seq?: number; action: "add_item"; params: { title: string } }
+  | { expected_seq?: number; action: "toggle_item"; params: { id: string } }
+  | { expected_seq?: number; action: "set_mode"; params: { mode: AppMode } }
+  | { expected_seq?: number; action: "reset"; params?: Record<string, never> };
 
 export interface ErrorResponse {
   error: string;

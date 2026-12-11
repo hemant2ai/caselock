@@ -28,10 +28,43 @@ pub struct AppState {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct AddItemParams {
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToggleItemParams {
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetModeParams {
+    pub mode: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyParams {}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ActionKind {
+    AddItem { params: AddItemParams },
+    ToggleItem { params: ToggleItemParams },
+    SetMode { params: SetModeParams },
+    Reset {
+        #[serde(default)]
+        params: EmptyParams,
+    },
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ActionRequest {
-    pub action: String,
-    #[serde(default)]
-    pub params: Value,
+    pub expected_seq: Option<u64>,
+    #[serde(flatten)]
+    pub kind: ActionKind,
 }
 
 #[derive(Debug)]
@@ -72,25 +105,37 @@ impl AppState {
     }
 
     pub fn apply(&mut self, req: ActionRequest) -> Result<Value, ActionError> {
-        if !self.allowed_actions.iter().any(|a| a == &req.action) {
-            return Err(ActionError::Conflict(format!(
-                "Action '{}' is not allowed in mode '{:?}'. Allowed: {:?}",
-                req.action, self.mode, self.allowed_actions
-            )));
-        }
-        if !req.params.is_null() && !req.params.is_object() {
-            return Err(ActionError::BadRequest("'params' must be a JSON object.".to_string()));
+        if let Some(exp) = req.expected_seq {
+            if exp != self.seq {
+                return Err(ActionError::Conflict(format!(
+                    "Stale expected_seq {exp} (current seq is {}). Fetch GET /state and retry.",
+                    self.seq
+                )));
+            }
         }
 
-        match req.action.as_str() {
-            "add_item" => {
-                let title = req
-                    .params
-                    .get("title")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && s.len() <= 120)
-                    .ok_or_else(|| ActionError::BadRequest("'params.title' must be a non-empty string (<= 120 chars).".to_string()))?;
+        let action_name = match &req.kind {
+            ActionKind::AddItem { .. } => "add_item",
+            ActionKind::ToggleItem { .. } => "toggle_item",
+            ActionKind::SetMode { .. } => "set_mode",
+            ActionKind::Reset { .. } => "reset",
+        };
+
+        if !self.allowed_actions.iter().any(|a| a == action_name) {
+            return Err(ActionError::Conflict(format!(
+                "Action '{action_name}' is not allowed in mode '{:?}'. Allowed: {:?}",
+                self.mode, self.allowed_actions
+            )));
+        }
+
+        match req.kind {
+            ActionKind::AddItem { params } => {
+                let title = params.title.trim();
+                if title.is_empty() || title.len() > 120 {
+                    return Err(ActionError::BadRequest(
+                        "'params.title' must be a non-empty string (<= 120 chars).".to_string(),
+                    ));
+                }
                 let id = format!("item-{}", self.seq + 1);
                 self.items.push(WorkItem {
                     id,
@@ -98,26 +143,16 @@ impl AppState {
                     done: false,
                 });
             }
-            "toggle_item" => {
-                let id = req
-                    .params
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| ActionError::BadRequest("'params.id' must be a string.".to_string()))?;
+            ActionKind::ToggleItem { params } => {
                 let item = self
                     .items
                     .iter_mut()
-                    .find(|it| it.id == id)
-                    .ok_or_else(|| ActionError::BadRequest(format!("Unknown item id '{id}'.")))?;
+                    .find(|it| it.id == params.id)
+                    .ok_or_else(|| ActionError::BadRequest(format!("Unknown item id '{}'.", params.id)))?;
                 item.done = !item.done;
             }
-            "set_mode" => {
-                let target = req
-                    .params
-                    .get("mode")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| ActionError::BadRequest("'params.mode' must be 'draft', 'review', or 'locked'.".to_string()))?;
-                self.mode = match target {
+            ActionKind::SetMode { params } => {
+                self.mode = match params.mode.as_str() {
                     "draft" => Mode::Draft,
                     "review" => Mode::Review,
                     "locked" => Mode::Locked,
@@ -128,17 +163,14 @@ impl AppState {
                     }
                 };
             }
-            "reset" => {
+            ActionKind::Reset { .. } => {
                 self.items.clear();
                 self.mode = Mode::Draft;
-            }
-            other => {
-                return Err(ActionError::BadRequest(format!("Unknown action '{other}'.")));
             }
         }
 
         self.seq += 1;
-        self.last_action = Some(req.action);
+        self.last_action = Some(action_name.to_string());
         self.recompute_allowed();
         Ok(json!(self))
     }
@@ -149,38 +181,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deterministic_transitions_and_preconditions() {
+    fn deterministic_transitions_and_optimistic_seq() {
         let mut st = AppState::new();
         assert_eq!(st.seq, 0);
 
-        // Add & toggle item in draft mode
-        st.apply(ActionRequest {
-            action: "add_item".into(),
-            params: json!({"title": "Verify schema"}),
-        })
+        let r1: ActionRequest = serde_json::from_value(json!({
+            "expected_seq": 0,
+            "action": "add_item",
+            "params": {"title": "Verify schema"}
+        }))
         .unwrap();
-        assert_eq!(st.items.len(), 1);
-        assert_eq!(st.items[0].id, "item-1");
+        st.apply(r1).unwrap();
+        assert_eq!(st.seq, 1);
 
-        st.apply(ActionRequest {
-            action: "toggle_item".into(),
-            params: json!({"id": "item-1"}),
-        })
+        // Stale expected_seq must fail with Conflict
+        let stale: ActionRequest = serde_json::from_value(json!({
+            "expected_seq": 0,
+            "action": "toggle_item",
+            "params": {"id": "item-1"}
+        }))
         .unwrap();
-        assert!(st.items[0].done);
+        assert!(matches!(st.apply(stale), Err(ActionError::Conflict(_))));
 
-        // Lock state -> add_item must fail with Conflict
-        st.apply(ActionRequest {
-            action: "set_mode".into(),
-            params: json!({"mode": "locked"}),
-        })
+        // Extra unknown field inside params must fail deserialization
+        let bad_extra = serde_json::from_value::<ActionRequest>(json!({
+            "action": "add_item",
+            "params": {"title": "Valid", "extra": true}
+        }));
+        assert!(bad_extra.is_err());
+
+        // Lock state -> add_item fails with Conflict
+        let lock: ActionRequest = serde_json::from_value(json!({
+            "action": "set_mode",
+            "params": {"mode": "locked"}
+        }))
         .unwrap();
-        let err = st
-            .apply(ActionRequest {
-                action: "add_item".into(),
-                params: json!({"title": "Should fail"}),
-            })
-            .unwrap_err();
-        assert!(matches!(err, ActionError::Conflict(_)));
+        st.apply(lock).unwrap();
+        let blocked: ActionRequest = serde_json::from_value(json!({
+            "action": "add_item",
+            "params": {"title": "Should fail"}
+        }))
+        .unwrap();
+        assert!(matches!(st.apply(blocked), Err(ActionError::Conflict(_))));
     }
 }

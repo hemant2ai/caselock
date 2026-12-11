@@ -1,68 +1,75 @@
-# detent
+# detent — Typed State-Action Harness for Agents
 
 [![CI](https://github.com/hemant2ai/detent/actions/workflows/ci.yml/badge.svg)](https://github.com/hemant2ai/detent/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 
-**`detent` is a deterministic Rust state-and-action harness that exposes an application's state, valid transitions, JSON Schema contract, and instant SSE state-sync over HTTP—with zero DOM scraping or UI emulation.**
+**`detent` (`hemant2ai/detent`) is a deterministic Rust state-and-action harness that exposes an application's state, valid transitions, optimistic `expected_seq` locking, JSON Schema contract, and instant SSE state-sync over HTTP—with zero DOM scraping or UI emulation.**
 
 ---
 
-## Endpoints
+## Name Disambiguation & Comparison
+
+Several unrelated projects also use the name `detent`. Choose the right tool for your use case:
+
+| Project | What It Is | Use Instead Of `hemant2ai/detent` When You Need… |
+|---|---|---|
+| **`hemant2ai/detent`** *(this repo)* | **Typed state-action harness + SSE state sync (Rust)** | Deterministic state-machine transitions (`409` on stale/invalid state) & MCP/HTTP agent control |
+| `imbue-ai/detent` | Fine-grained HTTP permissions for AI agents (TS) | Outbound HTTP request allowlisting in TypeScript |
+| `digitaldrywood/detent` | Board-driven agentic work orchestrator (Go) | Orchestrating coding agents over GitHub Projects boards |
+| `detent.build` | Hosted workflow/runtime | Managed cloud workflow hosting |
+| `handleui/detent` | Local GitHub Actions runner & auto-fixer | Running/fixing GitHub Actions workflows locally |
+
+---
+
+## Endpoints & Transition Semantics
+
+Full state-machine rules, `expected_seq` optimistic concurrency, `409 Conflict` payloads, and SSE `id: <seq>` ordering are documented in [`docs/SEMANTICS.md`](docs/SEMANTICS.md).
 
 | Method & Path | Purpose |
 |---|---|
 | `GET /health` | Observability health check (`status`, `seq`, `mode`) |
 | `GET /schema` | Strict JSON Schema ([`schema/state_action.schema.json`](schema/state_action.schema.json)) |
 | `GET /state` | Current state snapshot + `allowed_actions` computed from current state |
-| `POST /action` | Validate action + preconditions (`400`/`409` fail-closed), mutate state, broadcast SSE |
-| `GET /events` | Server-Sent Events (`event: state`) pushing state snapshots instantly on change |
+| `POST /action` | Validate typed action, `expected_seq`, and preconditions (`400`/`409` fail-closed), broadcast SSE |
+| `GET /events` | Server-Sent Events (`id: <seq>`, `event: state`) pushing snapshots instantly on change |
 | `GET /` | Minimal read-only SSE observer |
 
 ---
 
-## Quick Start
+## Quick Start & Real MCP Integration
 
-### Run Locally (Rust)
+### Run Locally or via Docker
 ```bash
 cargo build --release
 ./target/release/detent
+# or: docker build -t detent . && docker run -p 8080:8080 detent
 ```
 
-### Run via Docker
-```bash
-docker build -t detent .
-docker run -p 8080:8080 detent
+### Connect Claude Desktop / Cursor (`examples/mcp_bridge.py`)
+[`examples/mcp_bridge.py`](examples/mcp_bridge.py) exposes `detent_get_state` and `detent_apply_action` as a standard `stdio` MCP server (and can be wrapped with [`airlock`](https://github.com/hemant2ai/airlock)):
+```json
+{
+  "mcpServers": {
+    "detent": {
+      "command": "python",
+      "args": ["/path/to/examples/mcp_bridge.py"],
+      "env": { "DETENT_URL": "http://127.0.0.1:8080" }
+    }
+  }
+}
 ```
 
-### Example Interaction
-```bash
-# Inspect current state and allowed actions
-curl -s http://127.0.0.1:8080/state
-
-# Apply a deterministic transition
-curl -s -X POST http://127.0.0.1:8080/action \
-  -H "Content-Type: application/json" \
-  -d '{"action":"add_item","params":{"title":"Verify schema"}}'
-
-# Subscribe to instant state-sync events
-curl -N http://127.0.0.1:8080/events
-```
-
----
-
-### Closed-Loop Mock Agent Client (`app/mock_agent.py`) & TypeScript Contracts
-Strict TypeScript boundary interfaces live in [`contracts/detent.ts`](contracts/detent.ts) alongside [`schema/state_action.schema.json`](schema/state_action.schema.json).
-
-Run the mock agent client against a live `detent` server (subscribes to `/events` SSE, sends JSON actions to `/action`, and verifies confirmed state + `409` rejection with zero DOM):
+### Closed-Loop Mock Client & TypeScript Contracts
+Strict TypeScript boundary interfaces live in [`contracts/detent.ts`](contracts/detent.ts):
 ```bash
 python app/mock_agent.py http://127.0.0.1:8080
 ```
 
 ---
 
-## What `detent` Does Not Do
-- **Does not scrape or emulate third-party GUIs:** Applications embed or expose the `detent` state-action contract directly instead of relying on pixels, DOM selectors, or simulated clicks.
-- **Single-node in-memory state in v0.1:** State is held in memory (`Arc<Mutex<Hub>>`) without durable persistence across restarts.
+## Limitations & Persistence Roadmap
+- **Does not scrape or emulate third-party GUIs:** Applications embed or expose the `detent` state-action contract directly rather than simulating clicks.
+- **In-memory v0.1 state:** State lives in memory (`Arc<Mutex<Hub>>`) and resets on restart. Planned v0.2 persistence: append-only SQLite / WAL event log replaying `(seq, action, params)` on startup.
 
 ## Run Tests
 ```bash

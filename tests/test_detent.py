@@ -33,16 +33,18 @@ class TestDetentContract(unittest.TestCase):
 
             # Open SSE stream on /events before mutating
             sse = urllib.request.urlopen("http://127.0.0.1:18080/events", timeout=5)
+            init_id = sse.readline().decode()
             init_ev = sse.readline().decode()
             init_data = sse.readline().decode()
             sse.readline()
+            self.assertIn("id: 0", init_id)
             self.assertIn("event: state", init_ev)
             self.assertEqual(json.loads(init_data.removeprefix("data: "))["seq"], 0)
 
-            # POST valid action -> instant SSE push
+            # POST valid action with expected_seq=0 -> instant SSE push
             req = urllib.request.Request(
                 "http://127.0.0.1:18080/action",
-                data=json.dumps({"action": "add_item", "params": {"title": "Ship detent"}}).encode(),
+                data=json.dumps({"expected_seq": 0, "action": "add_item", "params": {"title": "Ship detent"}}).encode(),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -50,12 +52,36 @@ class TestDetentContract(unittest.TestCase):
                 res = json.loads(r.read().decode())
                 self.assertEqual(res["seq"], 1)
 
+            ev2_id = sse.readline().decode()
             ev2 = sse.readline().decode()
             data2 = sse.readline().decode()
             sse.readline()
+            self.assertIn("id: 1", ev2_id)
             self.assertIn("event: state", ev2)
             self.assertEqual(json.loads(data2.removeprefix("data: "))["seq"], 1)
             sse.close()
+
+            # Stale expected_seq=0 must fail with 409 Conflict
+            stale_req = urllib.request.Request(
+                "http://127.0.0.1:18080/action",
+                data=json.dumps({"expected_seq": 0, "action": "toggle_item", "params": {"id": "item-1"}}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as stale_ctx:
+                urllib.request.urlopen(stale_req, timeout=2)
+            self.assertEqual(stale_ctx.exception.code, 409)
+
+            # Extra unknown field inside params must fail with 400 Bad Request
+            extra_req = urllib.request.Request(
+                "http://127.0.0.1:18080/action",
+                data=json.dumps({"action": "add_item", "params": {"title": "Valid", "extra": 1}}).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as extra_ctx:
+                urllib.request.urlopen(extra_req, timeout=2)
+            self.assertEqual(extra_ctx.exception.code, 400)
 
             # Lock state and verify disallowed action returns 409
             lock_req = urllib.request.Request(
