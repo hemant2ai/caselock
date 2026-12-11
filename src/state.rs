@@ -49,22 +49,12 @@ pub struct SetModeParams {
 pub struct EmptyParams {}
 
 #[derive(Debug, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum ActionKind {
-    AddItem { params: AddItemParams },
-    ToggleItem { params: ToggleItemParams },
-    SetMode { params: SetModeParams },
-    Reset {
-        #[serde(default)]
-        params: EmptyParams,
-    },
-}
-
-#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActionRequest {
     pub expected_seq: Option<u64>,
-    #[serde(flatten)]
-    pub kind: ActionKind,
+    pub action: String,
+    #[serde(default)]
+    pub params: Value,
 }
 
 #[derive(Debug)]
@@ -114,13 +104,7 @@ impl AppState {
             }
         }
 
-        let action_name = match &req.kind {
-            ActionKind::AddItem { .. } => "add_item",
-            ActionKind::ToggleItem { .. } => "toggle_item",
-            ActionKind::SetMode { .. } => "set_mode",
-            ActionKind::Reset { .. } => "reset",
-        };
-
+        let action_name = req.action.as_str();
         if !self.allowed_actions.iter().any(|a| a == action_name) {
             return Err(ActionError::Conflict(format!(
                 "Action '{action_name}' is not allowed in mode '{:?}'. Allowed: {:?}",
@@ -128,9 +112,13 @@ impl AppState {
             )));
         }
 
-        match req.kind {
-            ActionKind::AddItem { params } => {
-                let title = params.title.trim();
+        let params_val = if req.params.is_null() { json!({}) } else { req.params };
+
+        match action_name {
+            "add_item" => {
+                let p: AddItemParams = serde_json::from_value(params_val)
+                    .map_err(|e| ActionError::BadRequest(format!("Invalid params for add_item: {e}")))?;
+                let title = p.title.trim();
                 if title.is_empty() || title.len() > 120 {
                     return Err(ActionError::BadRequest(
                         "'params.title' must be a non-empty string (<= 120 chars).".to_string(),
@@ -143,16 +131,20 @@ impl AppState {
                     done: false,
                 });
             }
-            ActionKind::ToggleItem { params } => {
+            "toggle_item" => {
+                let p: ToggleItemParams = serde_json::from_value(params_val)
+                    .map_err(|e| ActionError::BadRequest(format!("Invalid params for toggle_item: {e}")))?;
                 let item = self
                     .items
                     .iter_mut()
-                    .find(|it| it.id == params.id)
-                    .ok_or_else(|| ActionError::BadRequest(format!("Unknown item id '{}'.", params.id)))?;
+                    .find(|it| it.id == p.id)
+                    .ok_or_else(|| ActionError::BadRequest(format!("Unknown item id '{}'.", p.id)))?;
                 item.done = !item.done;
             }
-            ActionKind::SetMode { params } => {
-                self.mode = match params.mode.as_str() {
+            "set_mode" => {
+                let p: SetModeParams = serde_json::from_value(params_val)
+                    .map_err(|e| ActionError::BadRequest(format!("Invalid params for set_mode: {e}")))?;
+                self.mode = match p.mode.as_str() {
                     "draft" => Mode::Draft,
                     "review" => Mode::Review,
                     "locked" => Mode::Locked,
@@ -163,9 +155,14 @@ impl AppState {
                     }
                 };
             }
-            ActionKind::Reset { .. } => {
+            "reset" => {
+                let _: EmptyParams = serde_json::from_value(params_val)
+                    .map_err(|e| ActionError::BadRequest(format!("Invalid params for reset: {e}")))?;
                 self.items.clear();
                 self.mode = Mode::Draft;
+            }
+            other => {
+                return Err(ActionError::BadRequest(format!("Unknown action '{other}'.")));
             }
         }
 
@@ -203,12 +200,13 @@ mod tests {
         .unwrap();
         assert!(matches!(st.apply(stale), Err(ActionError::Conflict(_))));
 
-        // Extra unknown field inside params must fail deserialization
-        let bad_extra = serde_json::from_value::<ActionRequest>(json!({
+        // Extra unknown field inside params must fail with BadRequest
+        let bad_extra: ActionRequest = serde_json::from_value(json!({
             "action": "add_item",
             "params": {"title": "Valid", "extra": true}
-        }));
-        assert!(bad_extra.is_err());
+        }))
+        .unwrap();
+        assert!(matches!(st.apply(bad_extra), Err(ActionError::BadRequest(_))));
 
         // Lock state -> add_item fails with Conflict
         let lock: ActionRequest = serde_json::from_value(json!({
