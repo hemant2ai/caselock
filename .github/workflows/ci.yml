@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo test --verbose
+      - run: cargo build --release
+      - name: Run live HTTP + SSE integration tests
+        env:
+          DETENT_BIN: ./target/release/detent
+        run: python -m unittest discover -s tests -v

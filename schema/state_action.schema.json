@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DetentStateAndActionContract",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "object",
+      "required": ["version", "seq", "mode", "items", "allowed_actions"],
+      "properties": {
+        "version": { "type": "integer", "const": 1 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "mode": { "type": "string", "enum": ["draft", "review", "locked"] },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "done"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "done": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "allowed_actions": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "action_request": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["add_item", "toggle_item", "set_mode", "reset"] },
+        "params": { "type": "object" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "detent"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Deterministic headless state-and-action harness with strict JSON Schema validation and instant SSE state sync."
+
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
